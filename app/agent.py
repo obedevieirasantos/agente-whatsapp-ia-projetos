@@ -1,4 +1,5 @@
 ﻿from typing import Optional, List
+from groq import Groq
 from pydantic import BaseModel, Field
 from langchain_groq import ChatGroq
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
@@ -39,9 +40,29 @@ Regras de ouro para WhatsApp:
     ("human", "{mensagem_atual}")
 ])
 
+def escolher_modelo_groq_ativo(api_key: str) -> str:
+    """Usa o SDK oficial da Groq para listar os modelos ativos na conta atual."""
+    client = Groq(api_key=api_key)
+    modelos = client.models.list().data
+    # Filtra apenas modelos de texto/chat (ignora whisper de audio, guard e tts)
+    ignorados = ("whisper", "guard", "tts", "playai")
+    ativos = [m.id for m in modelos if not any(x in m.id.lower() for x in ignorados)]
+    
+    if not ativos:
+        raise ValueError("Nenhum modelo de chat ativo encontrado nesta chave da Groq.")
+    
+    # Prioriza modelos maiores/melhores se estiverem na lista
+    for palavra_chave in ("70b", "llama-4", "qwen", "llama", "gemma"):
+        for mod in ativos:
+            if palavra_chave in mod.lower():
+                return mod
+    return ativos[0]
+
 def processar_turno_ia(historico_msgs: List[dict], mensagem_atual: str, api_key: str = "") -> tuple[str, AnaliseTriagem]:
     chave = api_key or settings.GROQ_API_KEY
-    llm = ChatGroq(model="llama-3.3-70b-versatile", temperature=0.2, api_key=chave)
+    modelo_ativo = escolher_modelo_groq_ativo(chave)
+    
+    llm = ChatGroq(model=modelo_ativo, temperature=0.2, api_key=chave)
     extrator_estruturado = llm.with_structured_output(AnaliseTriagem)
     chain_conversa = prompt_sistema | llm
 
