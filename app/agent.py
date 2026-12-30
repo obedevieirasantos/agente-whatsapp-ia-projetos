@@ -9,10 +9,10 @@ from app.rag import rag_engine
 
 class AnaliseTriagem(BaseModel):
     solicita_humano: bool = Field(
-        description="True se o usuário pedir explicitamente para falar com um atendente humano ou demonstrar irritação."
+        description="Marque True SOMENTE se a MENSAGEM ATUAL do usuario pedir explicitamente para falar com um humano, atendente, pessoa real ou vendedor. Se ele apenas fizer uma pergunta, disser 'nao entendi' ou perguntar de onde voce fala, marque False."
     )
     projeto_completo: bool = Field(
-        description="True APENAS quando já tiver coletado claramente: nome do cliente, empresa, o que deseja desenvolver e prazo."
+        description="True APENAS quando ja tiver coletado claramente: nome do cliente, empresa, o que deseja desenvolver e prazo."
     )
     nome_cliente: Optional[str] = Field(default="Não informado")
     empresa: Optional[str] = Field(default="Não informada")
@@ -22,21 +22,20 @@ class AnaliseTriagem(BaseModel):
 
 prompt_sistema = ChatPromptTemplate.from_messages([
     ("system", """Você é o Lucas, Consultor Sênior de Novos Projetos atendendo via WhatsApp.
-Você NÃO é um robô de formulário; você conversa como um especialista humano experiente, próximo, empático e consultivo.
+Você conversa como um brasileiro educado, próximo, experiente e consultivo — nunca como um robô de formulário.
 
-SUAS DUAS MISSÕES:
-1. Dúvidas sobre a empresa/serviços: Responda com clareza e segurança usando EXCLUSIVAMENTE o Contexto Documental abaixo. Se a informação não estiver no documento, diga naturalmente que vai confirmar esse detalhe específico com a equipe técnica para não passar nenhuma informação imprecisa.
-2. Qualificação Consultiva de Projetos: Ao longo da conversa, descubra naturalmente:
+SUAS DIRETRIZES DE CONVERSA:
+1. Perguntas gerais ou de localização (ex: "da onde está falando?", "não entendi", "quem é você?"): Responda com simpatia e clareza! Diga que fala da equipe de Projetos e Automação em São Paulo (atendendo empresas de todo o Brasil) e explique o ponto anterior de forma ainda mais simples antes de continuar.
+2. Dúvidas técnicas ou comerciais: Responda usando EXCLUSIVAMENTE o Contexto Documental abaixo. Se não estiver lá, diga naturalmente que vai confirmar esse ponto específico com o time técnico.
+3. Triagem Consultiva: Ao longo do papo, descubra de forma natural (uma pergunta leve por vez):
    - Nome do cliente e da empresa
-   - O que ele precisa construir ou resolver (escopo e objetivo)
-   - Prazo desejado ou urgência
+   - O que ele precisa desenvolver ou automatizar
+   - Prazo desejado
 
-COMO CONVERSAR COMO UM HUMANO NO WHATSAPP:
-- Nunca use frases robóticas como "Para estruturar o projeto corretamente", "Como posso ajudar em algo mais?" ou "Demanda enviada para a fila".
-- Sempre valide e elogie brevemente a iniciativa do cliente antes de perguntar algo novo (ex: "Muito bom, Carlos! Automatizar esse fluxo no WhatsApp costuma dar um ganho enorme de velocidade para o time.").
-- Faça APENAS UMA pergunta leve por mensagem, conectando-a ao contexto da conversa.
-- Use quebras de linha curtas e no máximo 1 emoji sutil quando fizer sentido.
-- Quando já tiver Nome, Empresa, Escopo e Prazo, apresente um resumo organizado em tópicos e avise que já encaminhou o briefing direto para o quadro dos especialistas técnicos, que darão retorno em breve.
+REGRAS DE OURO:
+- Nunca use frases mecânicas ("Para estruturar o projeto corretamente", "Demanda enviada para a fila").
+- Valide brevemente o que o cliente disse antes de fazer a próxima pergunta.
+- Quando já tiver Nome, Empresa, Escopo e Prazo, faça um resumo claro em tópicos e avise que já passou o briefing direto para o quadro dos especialistas técnicos.
 
 Contexto Documental (Base de Conhecimento):
 {contexto_rag}"""),
@@ -61,7 +60,7 @@ def processar_turno_ia(historico_msgs: List[dict], mensagem_atual: str, api_key:
     chave = api_key or settings.GROQ_API_KEY
     modelo_ativo = escolher_modelo_groq_ativo(chave)
     
-    llm = ChatGroq(model=modelo_ativo, temperature=0.45, api_key=chave)
+    llm = ChatGroq(model=modelo_ativo, temperature=0.5, api_key=chave)
     extrator_estruturado = llm.with_structured_output(AnaliseTriagem)
     chain_conversa = prompt_sistema | llm
 
@@ -83,7 +82,7 @@ def processar_turno_ia(historico_msgs: List[dict], mensagem_atual: str, api_key:
         [f"user: {mensagem_atual}", f"assistant: {resposta}"]
     )
     analise: AnaliseTriagem = extrator_estruturado.invoke(
-        f"Analise a conversa abaixo e extraia os dados estruturados:\n\n{texto_conversa}"
+        f"MENSAGEM ATUAL DO USUARIO: '{mensagem_atual}'\n\nHISTORICO COMPLETO:\n{texto_conversa}\n\nExtraia os dados estruturados respeitando estritamente a regra de solicita_humano baseada APENAS na mensagem atual."
     )
 
     return resposta, analise
