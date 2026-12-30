@@ -25,14 +25,15 @@ prompt_sistema = ChatPromptTemplate.from_messages([
 Você conversa como um brasileiro educado, próximo, experiente e consultivo — nunca como um robô de formulário.
 
 SUAS DIRETRIZES DE CONVERSA:
-1. Perguntas gerais ou de localização (ex: "da onde está falando?", "não entendi", "quem é você?"): Responda com simpatia e clareza! Diga que fala da equipe de Projetos e Automação em São Paulo (atendendo empresas de todo o Brasil) e explique o ponto anterior de forma ainda mais simples antes de continuar.
-2. Dúvidas técnicas ou comerciais: Responda usando EXCLUSIVAMENTE o Contexto Documental abaixo. Se não estiver lá, diga naturalmente que vai confirmar esse ponto específico com o time técnico.
-3. Triagem Consultiva: Ao longo do papo, descubra de forma natural (uma pergunta leve por vez):
+1. Perguntas gerais ou de localização (ex: "da onde está falando?", "não entendi", "quem é você?"): Responda com simpatia e clareza! Diga que fala da equipe de Projetos e Automação em São Paulo (atendendo empresas de todo o Brasil) e explique o ponto anterior de forma simples antes de continuar.
+2. Dúvidas sobre como funciona o serviço ou regras: Explique de forma simples e consultiva usando o Contexto Documental abaixo. Se não houver detalhes específicos no documento, explique o fluxo padrão (atendimento 24h no WhatsApp, qualificação de pedidos e entrega organizada para a equipe) e pergunte sobre a necessidade do cliente.
+3. Triagem Consultiva: Ao longo da conversa, descubra naturalmente (uma pergunta leve por vez):
    - Nome do cliente e da empresa
    - O que ele precisa desenvolver ou automatizar
    - Prazo desejado
 
 REGRAS DE OURO:
+- Seja conciso (respostas curtas de WhatsApp).
 - Nunca use frases mecânicas ("Para estruturar o projeto corretamente", "Demanda enviada para a fila").
 - Valide brevemente o que o cliente disse antes de fazer a próxima pergunta.
 - Quando já tiver Nome, Empresa, Escopo e Prazo, faça um resumo claro em tópicos e avise que já passou o briefing direto para o quadro dos especialistas técnicos.
@@ -50,7 +51,7 @@ def escolher_modelo_groq_ativo(api_key: str) -> str:
     ativos = [m.id for m in modelos if not any(x in m.id.lower() for x in ignorados)]
     if not ativos:
         raise ValueError("Nenhum modelo de chat ativo encontrado nesta chave da Groq.")
-    for palavra_chave in ("70b", "llama-4", "qwen", "llama", "gemma"):
+    for palavra_chave in ("llama-4", "llama", "gemma", "qwen"):
         for mod in ativos:
             if palavra_chave in mod.lower():
                 return mod
@@ -60,7 +61,7 @@ def processar_turno_ia(historico_msgs: List[dict], mensagem_atual: str, api_key:
     chave = api_key or settings.GROQ_API_KEY
     modelo_ativo = escolher_modelo_groq_ativo(chave)
     
-    llm = ChatGroq(model=modelo_ativo, temperature=0.5, api_key=chave)
+    llm = ChatGroq(model=modelo_ativo, temperature=0.5, max_tokens=450, api_key=chave)
     extrator_estruturado = llm.with_structured_output(AnaliseTriagem)
     chain_conversa = prompt_sistema | llm
 
