@@ -2,8 +2,14 @@
 
 class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
-    OPENAI_API_KEY: str = ""
+    GROQ_MODEL: str = ""
+    GROQ_FAST_MODEL: str = ""
     DEBOUNCE_SECONDS: int = 6
+    MAX_INPUT_CHARS: int = 1500
+    MAX_HISTORY_MESSAGES: int = 14
+
+    APP_SECRET_KEY: str = "mude-esta-chave-secreta-em-producao"
+    DATABASE_URL: str = "sqlite:///./operacao_ia.db"
 
     WHATSAPP_API_URL: str = ""
     WHATSAPP_API_KEY: str = ""

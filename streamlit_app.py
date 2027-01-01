@@ -1,4 +1,6 @@
 ﻿import os
+import io
+import csv
 import streamlit as st
 from app.config import settings
 from app.database import SessionLocal, init_db, ContatoDB, MensagemDB, ProjetoDB
@@ -6,16 +8,30 @@ from app.rag import rag_engine
 from app.agent import processar_turno_ia
 from app.integrations import criar_card_gestao_projetos
 
-st.set_page_config(page_title="Agente IA WhatsApp & Projetos", page_icon="🤖", layout="wide")
+st.set_page_config(page_title="Central IA — Triagem & Projetos", page_icon="🚀", layout="wide")
 init_db()
 
+if rag_engine.vectorstore is None:
+    rag_engine.carregar_documentos()
+
+def _gerar_csv_projetos(projetos_lista) -> bytes:
+    output = io.StringIO()
+    writer = csv.writer(output, delimiter=";")
+    writer.writerow(["Cliente", "Empresa", "Telefone", "Projeto", "Escopo", "Prazo", "Status"])
+    for p in projetos_lista:
+        writer.writerow([
+            p.nome_cliente, p.empresa, p.telefone_cliente,
+            p.titulo_projeto, p.escopo_resumido, p.prazo_estimado, p.status_integracao
+        ])
+    return output.getvalue().encode("utf-8-sig")
+
 with st.sidebar:
-    st.header("⚙️ Painel de Controle")
+    st.header("⚙️ Configuração do Agente")
     api_key_input = st.text_input(
         "Groq API Key",
         value=settings.GROQ_API_KEY,
         type="password",
-        help="Insira sua chave gsk_... gratuita da Groq para ativar o agente."
+        help="Chave gsk_... da Groq."
     )
     telefone_ativo = st.text_input("Número Simulado (WhatsApp)", value="5511988887777")
 
@@ -28,11 +44,11 @@ with st.sidebar:
         caminho_pdf = os.path.join("docs", uploaded_pdf.name)
         with open(caminho_pdf, "wb") as f:
             f.write(uploaded_pdf.getbuffer())
-        pdfs, chunks = rag_engine.carregar_documentos()
+        pdfs, chunks = rag_engine.carregar_documentos(forcar_reindexacao=True)
         st.success(f"Indexado: {pdfs} PDF(s) ({chunks} trechos)")
 
-    if st.button("🔄 Recarregar PDFs da pasta docs/"):
-        pdfs, chunks = rag_engine.carregar_documentos()
+    if st.button("🔄 Reindexar Documentos"):
+        pdfs, chunks = rag_engine.carregar_documentos(forcar_reindexacao=True)
         st.info(f"Base atualizada: {pdfs} PDF(s) | {chunks} trechos.")
 
     st.divider()
@@ -48,11 +64,19 @@ if not api_key_input:
     st.warning("👈 Cole sua **Groq API Key (gsk_...)** na barra lateral esquerda para ativar o agente.")
     st.stop()
 
-if rag_engine.vectorstore is None:
-    rag_engine.carregar_documentos()
+st.title("🚀 Central de Triagem Comercial & Projetos")
 
-st.title("🤖 Agente IA WhatsApp — Triagem & Gestão de Projetos")
-st.caption("Arquitetura Modular: LangChain + Groq (Llama 3.3) + RAG (FAISS) + SQLite + Trello/Webhook")
+db_kpi = SessionLocal()
+total_contatos = db_kpi.query(ContatoDB).count()
+total_projetos = db_kpi.query(ProjetoDB).count()
+transbordos = db_kpi.query(ContatoDB).filter(ContatoDB.ia_ativa == False).count()
+db_kpi.close()
+
+k1, k2, k3 = st.columns(3)
+k1.metric("Leads Atendidos", total_contatos)
+k2.metric("Briefings Qualificados (Trello/SQL)", total_projetos)
+k3.metric("Em Atendimento Humano", transbordos)
+st.divider()
 
 col_chat, col_painel = st.columns([1.1, 1])
 
@@ -94,8 +118,8 @@ with col_chat:
             db.close()
             st.rerun()
 
-        with st.spinner("Agente consultando base e processando..."):
-            historico_fmt = [{"role": m.role, "conteudo": m.conteudo} for m in mensagens_db[-12:]]
+        with st.spinner("Consultando base e estruturando atendimento..."):
+            historico_fmt = [{"role": m.role, "conteudo": m.conteudo} for m in mensagens_db[-settings.MAX_HISTORY_MESSAGES:]]
             resposta_ia, analise = processar_turno_ia(historico_fmt, nova_msg, api_key=api_key_input)
 
             if analise.solicita_humano:
@@ -133,15 +157,22 @@ with col_chat:
         db.close()
 
 with col_painel:
-    st.subheader("📋 Projetos Estruturados Automaticamente")
+    st.subheader("📋 Projetos Qualificados")
 
     db_p = SessionLocal()
     projetos = db_p.query(ProjetoDB).order_by(ProjetoDB.id.desc()).all()
     db_p.close()
 
     if not projetos:
-        st.info("Nenhum projeto finalizado ainda. Converse no simulador ao lado informando **Nome, Empresa, Escopo e Prazo** para ver o card surgir aqui automaticamente.")
+        st.info("Nenhum briefing finalizado ainda. Informe **Nome, Empresa, Escopo e Prazo** no chat ao lado para gerar o card.")
     else:
+        st.download_button(
+            "📥 Exportar Leads Qualificados (CSV)",
+            data=_gerar_csv_projetos(projetos),
+            file_name="leads_qualificados_ia.csv",
+            mime="text/csv"
+        )
+
         for p in projetos:
             with st.container(border=True):
                 st.markdown(f"### 📌 {p.titulo_projeto}")
