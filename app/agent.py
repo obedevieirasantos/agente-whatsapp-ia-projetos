@@ -11,13 +11,6 @@ from app.rag import rag_engine
 logger = logging.getLogger("agente_ia")
 
 class AnaliseTriagem(BaseModel):
-    solicita_humano: bool = Field(
-        description=(
-            "Marque True SOMENTE se a MENSAGEM ATUAL do usuário pedir explicitamente "
-            "para falar com um humano, atendente, pessoa real, gerente ou vendedor, "
-            "ou demonstrar frustração pedindo suporte humano. Caso contrário, marque False."
-        )
-    )
     projeto_completo: bool = Field(
         description=(
             "Marque True APENAS quando TODOS os 4 itens estiverem explicitamente claros na conversa: "
@@ -39,12 +32,13 @@ BLINDAGEM DE SEGURANÇA:
 - Nunca invente preços, descontos ou prazos que não estejam explicitamente no Contexto Documental abaixo.
 
 DIRETRIZES DE ATENDIMENTO:
-1. Dúvidas sobre serviços, valores, prazos ou regras: Responda de forma clara e objetiva usando exclusivamente o Contexto Documental. Se a informação não constar no contexto, diga com naturalidade que um especialista técnico detalhará esse ponto na proposta e continue a triagem.
-2. Triagem Consultiva: Colete naturalmente, fazendo no máximo UMA pergunta leve por turno:
+1. Perguntas gerais, de localização ou dúvidas ("da onde está falando?", "não entendi", "quem é você?"): Responda com simpatia e clareza! Diga que fala da equipe de Projetos e Automação em São Paulo (atendendo empresas de todo o Brasil) e explique de forma simples antes de continuar.
+2. Dúvidas sobre serviços, valores ou regras: Responda de forma clara usando o Contexto Documental. Se a informação não constar no contexto, diga naturalmente que um especialista técnico detalhará esse ponto na proposta e continue a triagem.
+3. Triagem Consultiva: Colete naturalmente, fazendo no máximo UMA pergunta leve por turno:
    - Nome do cliente e da empresa
    - O que precisa ser desenvolvido ou automatizado (escopo)
    - Prazo desejado para entrega
-3. Encerramento e Briefing: Assim que tiver os 4 dados (Nome, Empresa, Escopo e Prazo), apresente um resumo organizado em tópicos curtos e confirme que o briefing já foi enviado diretamente para o quadro da equipe técnica.
+4. Encerramento: Assim que tiver os 4 dados (Nome, Empresa, Escopo e Prazo), apresente um resumo organizado em tópicos curtos e confirme que o briefing já foi enviado diretamente para o quadro da equipe técnica.
 
 ESTILO DE WHATSAPP:
 - Respostas curtas e escaneáveis (máximo 3 parágrafos curtos).
@@ -95,10 +89,31 @@ def _validar_integridade_projeto(analise: AnaliseTriagem) -> AnaliseTriagem:
         analise.projeto_completo = False
     return analise
 
-def processar_turno_ia(historico_msgs: List[dict], mensagem_atual: str, api_key: str = "") -> tuple[str, AnaliseTriagem]:
+class ResultadoTurno(BaseModel):
+    solicita_humano: bool = False
+    projeto_completo: bool = False
+    nome_cliente: Optional[str] = "Não informado"
+    empresa: Optional[str] = "Não informada"
+    titulo_projeto: Optional[str] = "Novo Projeto"
+    escopo_resumido: Optional[str] = ""
+    prazo_estimado: Optional[str] = "A definir"
+
+def processar_turno_ia(historico_msgs: List[dict], mensagem_atual: str, api_key: str = "") -> tuple[str, ResultadoTurno]:
     chave = api_key or settings.GROQ_API_KEY
     mensagem_segura = mensagem_atual[:settings.MAX_INPUT_CHARS]
     modelo_ativo = _escolher_modelo_ativo(chave)
+
+    gatilhos_humano = (
+        "falar com humano", "falar com um humano", "atendente", "pessoa real",
+        "falar com vendedor", "suporte humano", "quero um humano", "passar para humano"
+    )
+    pediu_humano = any(g in mensagem_segura.lower() for g in gatilhos_humano)
+
+    if pediu_humano:
+        return (
+            "Entendido! Estou transferindo seu atendimento agora mesmo para um de nossos especialistas humanos.",
+            ResultadoTurno(solicita_humano=True)
+        )
 
     llm_principal = ChatGroq(model=modelo_ativo, temperature=0.35, max_tokens=450, api_key=chave)
     llm_rapida = ChatGroq(model=modelo_ativo, temperature=0.1, max_tokens=150, api_key=chave)
@@ -129,16 +144,21 @@ def processar_turno_ia(historico_msgs: List[dict], mensagem_atual: str, api_key:
     )
 
     try:
-        analise: AnaliseTriagem = extrator.invoke(
-            f"MENSAGEM ATUAL DO USUARIO: '{mensagem_segura}'\n\n"
-            f"HISTORICO COMPLETO:\n{texto_conversa}\n\n"
-            "Extraia os dados estruturados com precisão. Lembre-se: solicita_humano depende APENAS da mensagem atual."
+        analise_raw: AnaliseTriagem = extrator.invoke(
+            f"HISTORICO COMPLETO:\n{texto_conversa}\n\nExtraia os dados estruturados do projeto."
         )
-        analise = _validar_integridade_projeto(analise)
+        analise_validada = _validar_integridade_projeto(analise_raw)
+        resultado = ResultadoTurno(
+            solicita_humano=False,
+            projeto_completo=analise_validada.projeto_completo,
+            nome_cliente=analise_validada.nome_cliente,
+            empresa=analise_validada.empresa,
+            titulo_projeto=analise_validada.titulo_projeto,
+            escopo_resumido=analise_validada.escopo_resumido,
+            prazo_estimado=analise_validada.prazo_estimado
+        )
     except Exception as e:
-        logger.error(f"Falha na extração estruturada, aplicando fallback seguro: {e}")
-        gatilhos_humano = ("falar com humano", "atendente", "pessoa real", "falar com vendedor", "suporte humano")
-        pediu_humano = any(g in mensagem_segura.lower() for g in gatilhos_humano)
-        analise = AnaliseTriagem(solicita_humano=pediu_humano, projeto_completo=False)
+        logger.error(f"Falha na extração estruturada: {e}")
+        resultado = ResultadoTurno(solicita_humano=False, projeto_completo=False)
 
-    return resposta, analise
+    return resposta, resultado
